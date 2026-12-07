@@ -158,6 +158,18 @@
   .note { font-size: 0.8rem; color: var(--muted); margin: 0; flex: 1; }
   .card-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 6px; }
 
+  /* By Store sections */
+  .store-section { margin-bottom: 26px; }
+  .store-section-hdr {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 13px 18px; margin-bottom: 14px;
+  }
+  .store-section-hdr h3 { font-size: 1.15rem; }
+  .store-section-meta { font-size: 0.82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .multi-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btn-sm { padding: 6px 10px; font-size: 0.76rem; border-radius: 8px; }
+
   /* Plan / Overview Layout */
   .presets-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
   .plan-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; align-items: start; }
@@ -227,8 +239,9 @@ const PRESETS = {"two-stop": {"name": "Fastest 2-Stop (Doncaster + Nunawading)",
 
 const STORAGE_KEY = 'melb_gift_picker_dec2026_v2';
 let state = {
-  tab: 'plan',
+  tab: (location.hash === '#stores' ? 'stores' : 'plan'),
   filter: 'all',
+  storeFilter: 'all',
   picks: { ...PRESETS['two-stop'].picks }
 };
 
@@ -344,12 +357,13 @@ function renderSummary() {
 
 function renderTabs() {
   const tabs = [
-    `<button class="tab ${state.tab === 'plan' ? 'active' : ''}" onclick="state.tab='plan';render()">Cart &amp; Pickup Plan</button>`
+    `<button class="tab ${state.tab === 'plan' ? 'active' : ''}" onclick="state.tab='plan';history.replaceState(null,'','#plan');render()">Cart &amp; Pickup Plan</button>`,
+    `<button class="tab ${state.tab === 'stores' ? 'active' : ''}" onclick="state.tab='stores';history.replaceState(null,'','#stores');render()">By Store (${new Set(ITEMS.map(i=>i.store)).size})</button>`
   ];
   KIDS.forEach(k => {
     const picked = getItem(state.picks[k.id]);
     tabs.push(`
-      <button class="tab ${state.tab === k.id ? 'active' : ''}" onclick="state.tab='${k.id}';state.filter='all';render()">
+      <button class="tab ${state.tab === k.id ? 'active' : ''}" onclick="state.tab='${k.id}';state.filter='all';history.replaceState(null,'','#${k.id}');render()">
         <span class="dot ${picked ? 'done' : ''}"></span>
         <span>${k.name}</span>
         <span class="sub num">${picked ? fmt(picked.price) : k.age}</span>
@@ -357,6 +371,90 @@ function renderTabs() {
     `);
   });
   document.getElementById('tabs').innerHTML = tabs.join('');
+}
+
+function renderByStore() {
+  let list = ITEMS.slice();
+  if (state.storeFilter === 'sale') list = list.filter(i => pctOff(i) > 0);
+  if (state.storeFilter === 'doncaster') list = list.filter(i => i.hub.includes('Doncaster'));
+  if (state.storeFilter === 'eastern') list = list.filter(i => /Doncaster|Box Hill|Nunawading|Eastland/i.test(i.hub));
+  if (state.storeFilter === 'leobella') list = list.filter(i => i.store === 'Leo & Bella');
+
+  const byStore = {};
+  list.forEach(it => {
+    if (!byStore[it.store]) byStore[it.store] = { hub: it.hub, dist: it.dist, fulfil: it.fulfil, items: [] };
+    byStore[it.store].items.push(it);
+  });
+  const sortedStores = Object.entries(byStore).sort((a, b) => b[1].items.length - a[1].items.length);
+
+  const sections = sortedStores.map(([storeName, group]) => {
+    const cards = group.items.map(item => {
+      const off = pctOff(item);
+      const pickBtns = item.kids.map(kidId => {
+        const k = KIDS.find(x => x.id === kidId);
+        const isPicked = state.picks[kidId] === item.id;
+        return `<button class="btn btn-sm ${isPicked ? 'btn-picked' : 'btn-primary'}" onclick="pickItem('${kidId}','${item.id}')">${isPicked ? '✓ ' : '+ '}${k.name}</button>`;
+      }).join('');
+      const anyPicked = item.kids.some(kidId => state.picks[kidId] === item.id);
+      return `
+        <article class="card ${anyPicked ? 'selected' : ''}">
+          <div class="card-img-wrap">
+            <img src="${IMAGES[item.img]}" alt="${item.title}" loading="lazy" />
+            ${badgeHtml(item)}
+            ${off > 0 ? `<span class="badge-tr">-${off}%</span>` : ''}
+          </div>
+          <div class="card-body">
+            <div class="store-row">
+              <span class="store-pill">Fits: ${item.kids.map(id => KIDS.find(k=>k.id===id).name).join(', ')}</span>
+              <span class="tag-pill">${item.tag}</span>
+            </div>
+            <h3 class="card-title">${item.title}</h3>
+            <div class="price-row num">
+              <span class="price">${fmt(item.price)}</span>
+              ${item.was ? `<span class="was">${fmt(item.was)}</span>` : ''}
+            </div>
+            <p class="note">${item.note}</p>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+              <div class="multi-pick">${pickBtns}</div>
+              <a class="btn btn-sm" href="${item.url}" target="_blank" rel="noopener">Store ↗</a>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <section class="store-section">
+        <div class="store-section-hdr">
+          <div>
+            <h3>${storeName} <span style="font-family:'Plus Jakarta Sans',sans-serif;font-size:0.85rem;color:var(--muted);font-weight:600;">(${group.items.length} ${group.items.length === 1 ? 'item' : 'items'})</span></h3>
+          </div>
+          <div class="store-section-meta">
+            <span class="store-pill">${group.hub} (${group.dist})</span>
+            <span style="color:var(--sage);font-weight:600;">${group.fulfil}</span>
+          </div>
+        </div>
+        <div class="grid">${cards}</div>
+      </section>
+    `;
+  }).join('');
+
+  return `
+    <div class="kid-banner">
+      <div>
+        <h2>Browse by Store</h2>
+        <div class="kid-meta">All ${ITEMS.length} live-verified gifts grouped by Melbourne retailer — pick directly for any matching kid.</div>
+      </div>
+    </div>
+    <div class="filters">
+      <button class="chip ${state.storeFilter === 'all' ? 'active' : ''}" onclick="state.storeFilter='all';render()">All Stores (${ITEMS.length})</button>
+      <button class="chip ${state.storeFilter === 'doncaster' ? 'active' : ''}" onclick="state.storeFilter='doncaster';render()">Westfield Doncaster (~10m)</button>
+      <button class="chip ${state.storeFilter === 'eastern' ? 'active' : ''}" onclick="state.storeFilter='eastern';render()">Eastern Suburbs (&lt;12m)</button>
+      <button class="chip ${state.storeFilter === 'leobella' ? 'active' : ''}" onclick="state.storeFilter='leobella';render()">Leo &amp; Bella (50% Off)</button>
+      <button class="chip ${state.storeFilter === 'sale' ? 'active' : ''}" onclick="state.storeFilter='sale';render()">On Sale Only</button>
+    </div>
+    ${sections || '<p class="note">No stores match this filter.</p>'}
+  `;
 }
 
 function renderPlan() {
@@ -466,7 +564,7 @@ function render() {
   renderSummary();
   renderTabs();
   const app = document.getElementById('app');
-  app.innerHTML = state.tab === 'plan' ? renderPlan() : renderKid(state.tab);
+  app.innerHTML = state.tab === 'plan' ? renderPlan() : (state.tab === 'stores' ? renderByStore() : renderKid(state.tab));
 }
 
 render();
